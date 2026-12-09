@@ -417,6 +417,10 @@
     return (imgs, alt) => {
       track.innerHTML = imgs.map((src, i) => `<img src="${esc(src)}" alt="${esc(alt)}, foto ${i + 1} de ${imgs.length}" ${i ? 'loading="lazy"' : ''} decoding="async" draggable="false">`).join('');
       dots.innerHTML = imgs.length > 1 ? imgs.map(() => '<i></i>').join('') : '';
+      // foto que não carrega (o fornecedor apagou): sai da galeria em vez de aparecer quebrada (a primeira fica)
+      [...track.children].forEach((img, i) => {
+        if (i) img.addEventListener('error', () => { img.remove(); dots.lastElementChild?.remove(); if (dots.children.length < 2) dots.innerHTML = ''; show(atual); }, { once: true });
+      });
       show(0);
     };
   };

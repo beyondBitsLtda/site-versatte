@@ -32,7 +32,7 @@
   e detalhe) aparece uma vez só, a do fornecedor que vem antes. Se faltar o link de um fornecedor
   que tem categorias, a ferramenta para sem mudar nada (senão as camisas dele seriam apagadas).
 */
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openBrowser, sleep } from './navegador.mjs';
@@ -789,6 +789,49 @@ const refFoto = (url, fornecedor) => {
   const m = url.match(/\/([0-9a-f]{6,40})\/(?:small|square|big|medium)\.(jpe?g|png|webp)$/i);
   return m ? `@${fornecedor}/${m[1].toLowerCase()}.${m[2].toLowerCase()}` : null;
 };
+// O fornecedor às vezes entrega um ícone cinza de 128 px no lugar da foto (álbum novo com fotos ainda sendo
+// processadas) e às vezes apaga fotos de um álbum. Foto de verdade tem dezenas de KB; o ícone, menos de 8 KB.
+const MIN_FOTO = 8000;        // bytes da foto original no fornecedor
+const MIN_WEBP = 2500;        // bytes da foto já convertida (o ícone convertido tem ~700)
+const lojaDe = n => new URL(cfg.fontes[n - 1]).hostname.split('.')[0];
+const urlDaRef = ref => { const [, n, cod, ext] = ref.match(/^@(\d+)\/([0-9a-f]+)\.(\w+)$/); return { url: `https://photo.yupoo.com/${lojaDe(+n)}/${cod}/medium.${ext}`, origem: `https://${lojaDe(+n)}.x.yupoo.com` }; };
+// a foto existe e não é o ícone? (só o cabeçalho: não baixa a foto)
+async function fotoBoa(url, origem) {
+  for (let t = 1; t <= 3; t++) {
+    try {
+      const r = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': UA, Referer: `${origem}/` } });
+      if (r.status === 404) return false;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return (r.headers.get('content-type') || '').startsWith('image/') && +(r.headers.get('content-length') || MIN_FOTO) >= MIN_FOTO;
+    } catch { await sleep(1000 * t); }
+  }
+  return true;   // sem resposta: na dúvida, mantém (confere de novo na próxima sincronização)
+}
+
+// conferência das camisas já no catálogo: fotos baixadas que são o ícone voltam a ser baixadas; nas fotos
+// via serviço, o que o fornecedor apagou sai da galeria (e, se foi a capa, a camisa é refeita)
+if (!local && !simular) {
+  let consertadas = 0, conferidas = 0;
+  const doCatalogo = camisas.map(c => cache.get(c.id)).filter(Boolean);
+  for (const e of doCatalogo.filter(e => !remota(e.capa))) {
+    const pequena = f => { try { return statSync(path.join(ROOT, f)).size < MIN_WEBP; } catch { return true; } };
+    if (pequena(e.capa) || pequena(e.fotos[0] || e.capa)) { rmSync(path.join(FOTOS_DIR, e.id), { recursive: true, force: true }); cache.delete(e.id); consertadas++; continue; }
+    const fotos = e.fotos.filter(f => !pequena(f));
+    if (fotos.length !== e.fotos.length) { e.fotos = fotos; consertadas++; }
+  }
+  const remotas = doCatalogo.filter(e => remota(e.capa));
+  const fila = remotas.flatMap(e => [...new Set([e.capa, ...e.fotos])].map(ref => [e, ref]));
+  const ruins = new Set();
+  const conferir = async () => { for (let item; (item = fila.shift());) { const { url, origem } = urlDaRef(item[1]); conferidas++; if (!(await fotoBoa(url, origem))) ruins.add(item[1]); } };
+  await Promise.all(Array.from({ length: 6 }, conferir));
+  for (const e of remotas) {
+    if (ruins.has(e.capa)) { cache.delete(e.id); consertadas++; continue; }
+    const fotos = e.fotos.filter(f => !ruins.has(f));
+    if (fotos.length !== e.fotos.length) { e.fotos = fotos.length ? fotos : [e.capa]; consertadas++; }
+  }
+  console.log(`Conferidas as fotos: ${doCatalogo.length - remotas.length} camisas baixadas e ${conferidas} fotos via serviço${consertadas ? ` · ${consertadas} camisa(s) com foto faltando ou com o ícone no lugar (consertadas agora)` : ' · todas ok'}.`);
+}
+
 const limite = +(args.find(a => a.startsWith('--limite=')) || '').split('=')[1] || Infinity;   // para testes
 const minutos = +(args.find(a => a.startsWith('--minutos=')) || '').split('=')[1] || Infinity;
 const prazo = Date.now() + minutos * 60e3;   // depois disso não começa camisa nova (o resto fica para a próxima vez)
@@ -806,8 +849,10 @@ if (baixar.length) {
         const doAlbum = c.qtd ? await fotosDoAlbum(c.origem, c.id) : [];
         const capaUrl = medio(c.capa);
         const urls = [capaUrl, ...doAlbum.filter(u => u !== capaUrl)].slice(0, cfg.fotos);
-        if (viaServico(c)) {   // nada a baixar: guarda o código das fotos
-          const refs = [...new Set(urls.map(u => refFoto(u, c.fornecedor || 1)).filter(Boolean))];
+        if (viaServico(c)) {   // nada a baixar: guarda o código das fotos (só as que existem e não são o ícone)
+          const boas = [];
+          for (const u of urls) if (await fotoBoa(u, c.origem)) boas.push(u); else if (u === capaUrl) throw new Error('o fornecedor ainda mostra o ícone no lugar da capa (tenta de novo na próxima sincronização)');
+          const refs = [...new Set(boas.map(u => refFoto(u, c.fornecedor || 1)).filter(Boolean))];
           if (!refs.length) throw new Error('não achei as fotos do álbum');
           cache.set(c.id, { id: c.id, capa: refs[0], fotos: refs });
           process.stdout.write(`\r  ${++feitas} de ${baixar.length} prontas`);
@@ -819,10 +864,16 @@ if (baixar.length) {
         mkdirSync(dir, { recursive: true });
         const fotos = [];
         for (const [i, url] of urls.entries()) {
-          const original = await pegar(url, `${c.origem}/`, 'buffer');
+          const original = await pegar(url, `${c.origem}/`, 'buffer').catch(e => { if (i === 0) throw e; return null; });
+          // o ícone no lugar da foto: se for a capa, a camisa fica para a próxima sincronização; se não, só pula a foto
+          if (!original || original.length < MIN_FOTO) {
+            if (i === 0) { rmSync(dir, { recursive: true, force: true }); throw new Error('o fornecedor ainda mostra o ícone no lugar da capa (tenta de novo na próxima sincronização)'); }
+            continue;
+          }
+          const n = fotos.length + 1;
           if (i === 0) writeFileSync(path.join(dir, 'capa.webp'), await browser.toWebp(original, CAPA_PX, .72));
-          writeFileSync(path.join(dir, `${i + 1}.webp`), await browser.toWebp(original, FOTO_PX, .74));
-          fotos.push(`assets/catalogo/${c.id}/${i + 1}.webp`);
+          writeFileSync(path.join(dir, `${n}.webp`), await browser.toWebp(original, FOTO_PX, .74));
+          fotos.push(`assets/catalogo/${c.id}/${n}.webp`);
         }
         cache.set(c.id, { id: c.id, capa: `assets/catalogo/${c.id}/capa.webp`, fotos });
       } catch (e) {
@@ -876,12 +927,16 @@ writeFileSync(DATA_FILE, `${HEADER}{\n  "atualizado": "${hoje}",\n${cfg.fotosSer
     return remota(f) ? cfg.fotosServico + f.slice(1).replace(/\.(\w+)$/, '/m.$1') : SITE + f;
   };
   mkdirSync(LINKS_DIR, { recursive: true });
+  // o OneDrive (e antivírus) às vezes trava um arquivo por um instante: tenta de novo; e só regrava o que mudou
+  const esperar = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const comPaciencia = fn => { for (let t = 1; ; t++) { try { return fn(); } catch (e) { if (!["EBUSY", "EPERM", "EACCES"].includes(e.code) || t >= 8) throw e; esperar(400 * t); } } };
+  const gravarSeMudou = (arq, txt) => comPaciencia(() => { if (existsSync(arq) && readFileSync(arq, "utf8") === txt) return; writeFileSync(arq, txt); });
   for (const c of saida) {
     const m = cfg.modelos.find(x => x.id === c.modelo) || { nome: c.modelo, preco: 0 };
     const preco = `R$ ${m.preco.toFixed(2).replace('.', ',')}`;
     const destino = `/catalogo#camisa-${c.id}`;
     const descricao = `Camisa modelo ${m.nome} · ${preco} · tamanhos P ao ${c.max || ate[c.modelo] || '4XL'}. Peça pelo site da Versatte.`;
-    writeFileSync(path.join(LINKS_DIR, `${c.id}.html`), `<!DOCTYPE html>
+    gravarSeMudou(path.join(LINKS_DIR, `${c.id}.html`), `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
@@ -907,7 +962,7 @@ writeFileSync(DATA_FILE, `${HEADER}{\n  "atualizado": "${hoje}",\n${cfg.fotosSer
 `);
   }
   const ficam = new Set(saida.map(c => `${c.id}.html`));
-  for (const nome of readdirSync(LINKS_DIR)) if (!ficam.has(nome)) rmSync(path.join(LINKS_DIR, nome), { force: true });
+  for (const nome of readdirSync(LINKS_DIR)) if (!ficam.has(nome)) comPaciencia(() => rmSync(path.join(LINKS_DIR, nome), { force: true }));
 }
 
 // 5. apaga fotos de camisas que saíram da fonte (ou foram escondidas)

@@ -267,6 +267,16 @@ volta às seções da home (index.html#guia etc.).
                      retrô, jogador, goleiro, novidades e promoção entram pela
                      liga "outras" (a liga de cada camisa continua vindo do
                      time). Manga longa e infantil continuam de fora.
+      CONFERÊNCIA    (desde 09/12/2026) o fornecedor às vezes entrega um ícone
+      DAS FOTOS      cinza de 128 px no lugar da foto (álbum novo, fotos ainda
+                     sendo processadas) e às vezes apaga fotos de um álbum. A
+                     cada sincronização a ferramenta: não aceita o ícone ao
+                     baixar (a camisa fica para a próxima vez); refaz as fotos
+                     baixadas que forem o ícone (arquivo com menos de 2,5 KB);
+                     confere as fotos via serviço direto no fornecedor (só o
+                     cabeçalho) e tira da galeria as que sumiram (se for a capa,
+                     a camisa é refeita). No site, uma foto da galeria que não
+                     carregar sai da janela em vez de aparecer quebrada.
       modelos        id, nome, preço e palavras do título que identificam o
                      modelo; a primeira regra que bater vence (Retrô: retro,
                      rerro (erro de digitação comum na fonte), vintage,
