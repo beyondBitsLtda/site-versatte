@@ -17,6 +17,8 @@
     node tools/catalogo.mjs --limite=10  baixa no máximo 10 camisas novas (para testar)
     node tools/catalogo.mjs --minutos=90 para de baixar depois de 90 minutos e grava o que já
                                          baixou (o resto entra na próxima vez)
+    node tools/catalogo.mjs --forcar     grava mesmo se a fonte trouxer menos da metade das camisas
+                                         do catálogo atual (sem isso, a ferramenta para sem mudar nada)
 
   Fotos de camisas que saíram da fonte são apagadas de assets/catalogo/.
 
@@ -51,7 +53,9 @@ const CAPA_PX = 480, FOTO_PX = 720;     // lado maior das imagens geradas
 const PARALELO = 3;                      // álbuns baixados ao mesmo tempo
 
 const args = process.argv.slice(2);
-const local = args.includes('--local'), simular = args.includes('--simular'), tudo = args.includes('--tudo');
+const local = args.includes('--local'), simular = args.includes('--simular'), tudo = args.includes('--tudo'), forcar = args.includes('--forcar');
+// para antes de gravar qualquer coisa; código 2 deixa o job do GitHub Actions vermelho (alguém precisa olhar)
+const parar = msg => { console.error(`\n\nParou sem mudar nada: ${msg}`); process.exit(2); };
 
 /* ---------- catalogo.json ---------- */
 function readConfig() {
@@ -669,10 +673,14 @@ async function lerCategoria(fonte, rotulo = 'a fonte') {
     const url = new URL(base); url.searchParams.set('page', pagina);
     const html = await pegar(url.href);
     total = +(html.match(/pagination-span">\s*\d+\s*\/\s*(\d+)/) || [])[1] || total;
-    const re = /class="album__main"\s+title="([^"]*)"\s+href="\/albums\/(\d+)[^"]*"[\s\S]*?data-src="([^"]+)"[\s\S]*?album__photonumber">(\d+)</g;
+    // a capa vinha em data-src; desde 12/2026 (Yupoo 4.33) vem em src: aceita os dois
+    const re = /class="album__main"\s+title="([^"]*)"\s+href="\/albums\/(\d+)[^"]*"[\s\S]*?\s(?:data-)?src="([^"]+)"[\s\S]*?album__photonumber">(\d+)</g;
     let n = 0;
     for (const m of html.matchAll(re)) { albuns.push({ id: m[2], titulo: decode(m[1]).trim(), capa: m[3], qtd: +m[4] }); n++; }
     process.stdout.write(`\r  lendo ${rotulo}: página ${pagina} de ${total} (${albuns.length} álbuns)`);
+    // a página tem álbuns abertos, mas nenhum foi lido: o fornecedor mudou o HTML (seguir apagaria o
+    // catálogo). Álbum trancado ("加密相册", com data-href e sem fotos) não conta: esses ficam de fora mesmo.
+    if (!n && /class="album__main"\s+title="[^"]*"\s+href="\/albums\//.test(html)) parar(`a página ${url.href} tem álbuns, mas não consegui ler nenhum: o fornecedor mudou o formato da página. Ajuste a leitura em lerCategoria (tools/catalogo.mjs).`);
     if (!n) break;
     await sleep(300);
   }
@@ -780,6 +788,10 @@ if (simular) {
   }
   process.exit(0);
 }
+
+// a fonte trouxe menos da metade do catálogo atual: quase sempre é a leitura que falhou (página
+// bloqueada ou com outro formato), não o fornecedor tirando metade das camisas. Gravar apagaria o resto.
+if (!local && !forcar && cache.size >= 100 && camisas.length < cache.size / 2) parar(`a fonte trouxe ${camisas.length} camisa(s) e o catálogo atual tem ${cache.size}. Confira com --simular; se a queda for de verdade, rode com --forcar.`);
 
 // 3. baixa as fotos das camisas novas (ou, para os fornecedores via serviço, só anota o código de cada foto)
 const remota = f => typeof f === 'string' && f.startsWith('@');   // "@<fornecedor>/<código>.<ext>": foto via serviço

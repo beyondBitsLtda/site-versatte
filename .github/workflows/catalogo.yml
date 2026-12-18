@@ -38,8 +38,13 @@ jobs:
             exit 0
           fi
           # se algumas camisas falharem, publica as que deram certo (as outras entram na próxima vez);
-          # --minutos: para de baixar antes do limite do job (120 min) e publica o que já baixou
-          node tools/catalogo.mjs --minutos=95 || echo "::warning::Algumas camisas não foram baixadas; elas entram na próxima sincronização."
+          # --minutos: para de baixar antes do limite do job (120 min) e publica o que já baixou;
+          # código 2: a ferramenta parou sem mudar nada (fonte com outro formato ou bem menor): job vermelho
+          node tools/catalogo.mjs --minutos=95 || {
+            codigo=$?
+            if [ "$codigo" = 2 ]; then echo "::error::A sincronização parou sem mudar nada. Veja a mensagem acima."; exit 1; fi
+            echo "::warning::Algumas camisas não foram baixadas; elas entram na próxima sincronização."
+          }
 
       - name: Publica se mudou
         run: |

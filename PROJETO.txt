@@ -277,6 +277,16 @@ volta às seções da home (index.html#guia etc.).
                      cabeçalho) e tira da galeria as que sumiram (se for a capa,
                      a camisa é refeita). No site, uma foto da galeria que não
                      carregar sai da janela em vez de aparecer quebrada.
+      TRAVAS DA      (desde 18/12/2026) em 15/12/2026 o Yupoo mudou o HTML das
+      SINCRONIZAÇÃO  páginas de categoria (capa em src, não mais em data-src),
+                     a ferramenta leu 0 álbuns e publicou o catálogo vazio,
+                     apagando fotos e links curtos (voltou o de 09/12). Agora
+                     ela aceita os dois formatos e para SEM MUDAR NADA (código
+                     2, job vermelho no Actions) se: uma página tem álbuns
+                     abertos e nenhum foi lido; ou a fonte traz menos da metade
+                     das camisas do catálogo atual (se a queda for de verdade:
+                     --forcar). Álbum trancado ("加密相册", sem fotos) não conta:
+                     a leitura de uma categoria para na 1ª página só com eles.
       modelos        id, nome, preço e palavras do título que identificam o
                      modelo; a primeira regra que bater vence (Retrô: retro,
                      rerro (erro de digitação comum na fonte), vintage,
